@@ -1,4 +1,4 @@
-FROM node:22-alpine
+FROM node:26-alpine
 
 # Run as an unprivileged user; the hub only needs to read its code and write /data.
 RUN addgroup -S app && adduser -S app -G app
