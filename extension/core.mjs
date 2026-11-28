@@ -101,6 +101,9 @@ export const inSite = (domain, site) => {
 // The host permission Chrome lists once a site is allowed.
 export const grantOrigin = site => site === ALL_SITES ? 'https://*/*' : `https://${site}/*`
 
+// True when Chrome's granted origins cover the site; *:// is how grants made before https/http origins (and manifest host_permissions) are listed.
+export const isGranted = (site, origins) => [grantOrigin(site), `*://${site === ALL_SITES ? '*' : site}/*`].some(o => origins.includes(o))
+
 export const allowedFor = (domain, sites) => sites.some(s => inSite(domain, s))
 
 // What the user types for a site ("https://www.GitHub.com/x", "github.com") as a bare host; '' when it is not one.

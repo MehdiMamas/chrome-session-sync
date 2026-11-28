@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ALL_SITES, allowedFor, grantOrigin, badgeText, cookieKey, changeKind, decryptBlob, deriveKeys, encryptBlob, generateKeyString, isEcho, cookieHash, mergeEntries, normalizeHubUrl, normalizeSite, parseKeyString, planSync, toSetDetails, toStored, SESSION_DAYS } from '../extension/core.mjs'
+import { ALL_SITES, allowedFor, grantOrigin, isGranted, badgeText, cookieKey, changeKind, decryptBlob, deriveKeys, encryptBlob, generateKeyString, isEcho, cookieHash, mergeEntries, normalizeHubUrl, normalizeSite, parseKeyString, planSync, toSetDetails, toStored, SESSION_DAYS } from '../extension/core.mjs'
 
 const mk = async () => deriveKeys(parseKeyString(generateKeyString()))
 const ck = (name, value, domain = 'github.com', extra = {}) => ({ name, value, domain, path: '/', secure: true, httpOnly: true, sameSite: 'lax', hostOnly: true, session: false, expirationDate: 2000000000, ...extra })
@@ -167,6 +167,8 @@ test('All sites covers every domain except device-bound sign-ins, which can stil
   assert.equal(normalizeSite('*'), ALL_SITES)
   assert.equal(grantOrigin(ALL_SITES), 'https://*/*')
   assert.equal(grantOrigin('github.com'), 'https://github.com/*')
+  assert.ok(isGranted('github.com', ['https://github.com/*']) && isGranted('github.com', ['*://github.com/*']) && isGranted(ALL_SITES, ['*://*/*']))
+  assert.ok(!isGranted('github.com', ['https://gitlab.com/*']) && !isGranted(ALL_SITES, ['https://github.com/*']))
   for (const d of ['.claude.ai', 'github.com', 'a.b.example.org', '.notgoogle.com']) assert.ok(allowedFor(d, [ALL_SITES]), d)
   for (const d of ['.google.com', 'accounts.google.co.uk', '.youtube.com', 'login.microsoftonline.com', '.live.com']) assert.ok(!allowedFor(d, [ALL_SITES]), d)
   assert.ok(allowedFor('.google.com', [ALL_SITES, 'google.com']))

@@ -1,6 +1,6 @@
 // Chrome Session Sync service worker. Listeners and alarms are registered at the top level; timers use chrome.alarms, never setTimeout
 // (the worker is killed after 30 s idle). The pure logic is in core.mjs. The encryption keys are CryptoKeys in IndexedDB, never chrome.storage.sync.
-import { activeSites, allowedFor, grantOrigin, badgeText, changeKind, cookieKey, deriveKeys, generateKeyString, isEcho, normalizeHubUrl, normalizeSite, parseKeyString, planSync, SESSION_DAYS } from './core.mjs'
+import { activeSites, allowedFor, isGranted, badgeText, changeKind, cookieKey, deriveKeys, generateKeyString, isEcho, normalizeHubUrl, normalizeSite, parseKeyString, planSync, SESSION_DAYS } from './core.mjs'
 
 const PATH = '/api/hub/session-sync'
 const get = async keys => chrome.storage.local.get(keys)
@@ -41,7 +41,7 @@ const refreshBadge = async () => paintBadge((await get('status')).status?.state)
 async function grantedSites(records) {
   const origins = (await chrome.permissions.getAll()).origins ?? []
 
-  return activeSites(records).filter(s => origins.includes(grantOrigin(s)))
+  return activeSites(records).filter(s => isGranted(s, origins))
 }
 
 async function scanAll() {
@@ -121,7 +121,7 @@ const handlers = {
     const origins = (await chrome.permissions.getAll()).origins ?? []
 
     return { hubUrl: st.hubUrl ?? '', paired: Boolean(st.token), hasKey: Boolean(await loadKeys()), testMode: Boolean(st.testMode), status: st.status ?? null, lastSync: st.lastSync ?? null, sessionDays: SESSION_DAYS,
-      sites: activeSites(st.siteRecords ?? {}).map(site => ({ site, granted: origins.includes(grantOrigin(site)) })) }
+      sites: activeSites(st.siteRecords ?? {}).map(site => ({ site, granted: isGranted(site, origins) })) }
   },
   async 'set-test-mode'(m) { await set({ testMode: Boolean(m.on) }); return { ok: true } },
   async 'save-hub'(m) {
