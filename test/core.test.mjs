@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { badgeText, cookieKey, changeKind, decryptBlob, deriveKeys, encryptBlob, generateKeyString, isEcho, cookieHash, mergeEntries, normalizeHubUrl, normalizeSite, parseKeyString, planSync, toSetDetails, toStored, SESSION_DAYS } from '../extension/core.mjs'
+import { ALL_SITES, allowedFor, grantOrigin, isGranted, badgeText, cookieKey, changeKind, decryptBlob, deriveKeys, encryptBlob, generateKeyString, isEcho, cookieHash, mergeEntries, normalizeHubUrl, normalizeSite, parseKeyString, planSync, toSetDetails, toStored, SESSION_DAYS } from '../extension/core.mjs'
 
 const mk = async () => deriveKeys(parseKeyString(generateKeyString()))
 const ck = (name, value, domain = 'github.com', extra = {}) => ({ name, value, domain, path: '/', secure: true, httpOnly: true, sameSite: 'lax', hostOnly: true, session: false, expirationDate: 2000000000, ...extra })
@@ -161,4 +161,20 @@ test('the toolbar badge shows an alert only for states that need attention', () 
   for (const state of ['ok', 'not-set-up', 'conflict', 'rollback', 'corrupt', 'error', undefined]) {
     assert.equal(badgeText(state), '')
   }
+})
+
+test('All sites covers every domain except device-bound sign-ins, which can still be added by name', async () => {
+  assert.equal(normalizeSite('*'), ALL_SITES)
+  assert.equal(grantOrigin(ALL_SITES), 'https://*/*')
+  assert.equal(grantOrigin('github.com'), 'https://github.com/*')
+  assert.ok(isGranted('github.com', ['https://github.com/*']) && isGranted('github.com', ['*://github.com/*']) && isGranted(ALL_SITES, ['*://*/*']))
+  assert.ok(!isGranted('github.com', ['https://gitlab.com/*']) && !isGranted(ALL_SITES, ['https://github.com/*']))
+  for (const d of ['.claude.ai', 'github.com', 'a.b.example.org', '.notgoogle.com']) assert.ok(allowedFor(d, [ALL_SITES]), d)
+  for (const d of ['.google.com', 'accounts.google.co.uk', '.youtube.com', 'login.microsoftonline.com', '.live.com']) assert.ok(!allowedFor(d, [ALL_SITES]), d)
+  assert.ok(allowedFor('.google.com', [ALL_SITES, 'google.com']))
+  const keys = await mk()
+  const r = await planSync(base(keys, { scan: scanOf(ck('a', 'v', 'claude.ai'), ck('g', 'v', '.google.com')), siteRecords: { [ALL_SITES]: { site: ALL_SITES, at: 1 } }, granted: [ALL_SITES] }))
+  const plain = (await decryptBlob(keys, r.push)).plain
+  assert.ok(plain.entries[cookieKey(ck('a', 'v', 'claude.ai'))])
+  assert.ok(!plain.entries[cookieKey(ck('g', 'v', '.google.com'))])
 })

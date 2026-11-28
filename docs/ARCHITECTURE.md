@@ -28,7 +28,7 @@ Files are written with mode 0600 in a directory with mode 0700. The blob is writ
 
 - `POST /api/hub/session-sync/pair`: body `{ code }`, Origin must be the pinned extension. Returns `{ token }`.
 - `GET /api/hub/session-sync`: returns the blob with an `ETag`; `304` for a matching `If-None-Match`; `404` when empty.
-- `PUT /api/hub/session-sync`: replaces the blob. `If-Match` must equal the current ETag, or the request must be a first write (`If-None-Match: *`). A mismatch is `412`. Bodies over 2 MB are `413`.
+- `PUT /api/hub/session-sync`: replaces the blob. `If-Match` must equal the current ETag, or the request must be a first write (`If-None-Match: *`). A mismatch is `412`. Bodies over 16 MB are `413`.
 - `DELETE /api/hub/session-sync`: clears the blob.
 
 All but pairing need `Authorization: Bearer <64 hex chars>`. There are no CORS headers. Logs carry sizes and status codes only.

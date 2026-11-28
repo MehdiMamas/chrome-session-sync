@@ -46,7 +46,8 @@ li { display: flex; gap: 8px; align-items: center; justify-content: space-betwee
 
 <h2>3. Sites</h2>
 <p>Sites are shared across machines through the encrypted blob; each machine still needs one click to allow them. Cookies a site meant to end when the browser closes are written with an expiry of <span id="days">7</span> days, renewed at every sync.</p>
-<div class="row"><input id="site" autocomplete="off" placeholder="github.com"><button id="addSite">Add site</button></div>
+<div class="row"><input id="site" autocomplete="off" placeholder="github.com"><button id="addSite">Add site</button><button id="allSites">All sites</button></div>
+<p>All sites syncs every site except Google and Microsoft sign-in, whose cookies are bound to one device; add those by name if you want them.</p>
 <ul id="sites"></ul>
 
 <h2>Status</h2>

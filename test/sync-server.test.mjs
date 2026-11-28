@@ -92,13 +92,13 @@ test('session sync route: pairing, bearer auth, origin guard, ETag, If-Match, no
   } finally { t.s.close() }
 })
 
-test('session sync route: a body over 2 MB is 413', async () => {
+test('session sync route: a body over 16 MB is 413', async () => {
   const t = await boot()
   try {
     const code = pairCode(t)
     const url = `${t.hub}/api/hub/session-sync`
     const { token } = await (await fetch(`${url}/pair`, { method: 'POST', headers: { Origin: SESSION_SYNC_ORIGIN }, body: JSON.stringify({ code }) })).json()
-    const r = await fetch(url, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, Origin: SESSION_SYNC_ORIGIN }, body: Buffer.alloc(2 * 1024 * 1024 + 10) })
+    const r = await fetch(url, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, Origin: SESSION_SYNC_ORIGIN }, body: Buffer.alloc(16 * 1024 * 1024 + 10) })
     assert.equal(r.status, 413)
   } finally { t.s.close() }
 })

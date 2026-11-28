@@ -83,12 +83,26 @@ export async function decryptBlob(keys, bytes) {
 // The registrable-ish site of a cookie domain: leading dot dropped, lower case.
 export const siteOfDomain = domain => String(domain ?? '').replace(/^\./, '').toLowerCase()
 
-// True when the cookie's domain is the site or a subdomain of it.
+// The site record that means every site.
+export const ALL_SITES = '*'
+
+// Left out of "All sites": sign-ins bound to one device (Google DBSC, Microsoft token protection); a copied cookie can sign the owner out on the other machine.
+// Each can still be added as a site of its own.
+const SKIP_FOR_ALL = /(^|\.)(google\.[a-z]{2,3}(\.[a-z]{2})?|youtube\.com|gstatic\.com|googleapis\.com|googleusercontent\.com|microsoftonline\.com|live\.com|microsoft\.com)$/
+
+// True when the cookie's domain is the site or a subdomain of it; for ALL_SITES, any domain not in SKIP_FOR_ALL.
 export const inSite = (domain, site) => {
   const d = siteOfDomain(domain)
+  if (site === ALL_SITES) return !SKIP_FOR_ALL.test(d)
 
   return d === site || d.endsWith(`.${site}`)
 }
+
+// The host permission Chrome lists once a site is allowed.
+export const grantOrigin = site => site === ALL_SITES ? 'https://*/*' : `https://${site}/*`
+
+// True when Chrome's granted origins cover the site; *:// is how grants made before https/http origins (and manifest host_permissions) are listed.
+export const isGranted = (site, origins) => [grantOrigin(site), `*://${site === ALL_SITES ? '*' : site}/*`].some(o => origins.includes(o))
 
 export const allowedFor = (domain, sites) => sites.some(s => inSite(domain, s))
 
@@ -96,6 +110,7 @@ export const allowedFor = (domain, sites) => sites.some(s => inSite(domain, s))
 export function normalizeSite(input) {
   let s = String(input ?? '').trim().toLowerCase()
   if (!s) return ''
+  if (s === ALL_SITES) return s
   s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^\*?\./, '')
 
   return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(s) ? s : ''

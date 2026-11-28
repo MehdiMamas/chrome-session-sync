@@ -1,6 +1,6 @@
 // Chrome Session Sync service worker. Listeners and alarms are registered at the top level; timers use chrome.alarms, never setTimeout
 // (the worker is killed after 30 s idle). The pure logic is in core.mjs. The encryption keys are CryptoKeys in IndexedDB, never chrome.storage.sync.
-import { activeSites, badgeText, changeKind, cookieKey, deriveKeys, generateKeyString, isEcho, normalizeHubUrl, normalizeSite, parseKeyString, planSync, SESSION_DAYS } from './core.mjs'
+import { activeSites, allowedFor, isGranted, badgeText, changeKind, cookieKey, deriveKeys, generateKeyString, isEcho, normalizeHubUrl, normalizeSite, parseKeyString, planSync, SESSION_DAYS } from './core.mjs'
 
 const PATH = '/api/hub/session-sync'
 const get = async keys => chrome.storage.local.get(keys)
@@ -41,7 +41,7 @@ const refreshBadge = async () => paintBadge((await get('status')).status?.state)
 async function grantedSites(records) {
   const origins = (await chrome.permissions.getAll()).origins ?? []
 
-  return activeSites(records).filter(s => origins.includes(`*://${s}/*`))
+  return activeSites(records).filter(s => isGranted(s, origins))
 }
 
 async function scanAll() {
@@ -104,9 +104,7 @@ chrome.cookies.onChanged.addListener(info => serial(async () => {
   const st = await get(['state', 'siteRecords', 'seen', 'removed'])
   const kind = changeKind(info)
   if (!kind || isEcho(st.state?.entries, info)) return
-  const sites = activeSites(st.siteRecords ?? {})
-  const d = String(info.cookie.domain).replace(/^\./, '').toLowerCase()
-  if (!sites.some(s => d === s || d.endsWith(`.${s}`))) return
+  if (!allowedFor(info.cookie.domain, activeSites(st.siteRecords ?? {}))) return
   const k = cookieKey(info.cookie)
   await set({ dirty: true, seen: { ...(st.seen ?? {}), [k]: Date.now() }, ...(kind === 'tombstone' ? { removed: [...(st.removed ?? []), k] } : {}) })
   schedulePush()
@@ -123,7 +121,7 @@ const handlers = {
     const origins = (await chrome.permissions.getAll()).origins ?? []
 
     return { hubUrl: st.hubUrl ?? '', paired: Boolean(st.token), hasKey: Boolean(await loadKeys()), testMode: Boolean(st.testMode), status: st.status ?? null, lastSync: st.lastSync ?? null, sessionDays: SESSION_DAYS,
-      sites: activeSites(st.siteRecords ?? {}).map(site => ({ site, granted: origins.includes(`*://${site}/*`) })) }
+      sites: activeSites(st.siteRecords ?? {}).map(site => ({ site, granted: isGranted(site, origins) })) }
   },
   async 'set-test-mode'(m) { await set({ testMode: Boolean(m.on) }); return { ok: true } },
   async 'save-hub'(m) {

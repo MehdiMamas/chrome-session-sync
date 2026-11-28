@@ -11,7 +11,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSessionSyncHandler, issuePairCode } from './sync-server.mjs'
 
-const BODY_MAX = 2 * 1024 * 1024
+const BODY_MAX = 16 * 1024 * 1024 // room for All sites
 export const readJson = (file, fallback) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return fallback } }
 export const writeJson = (file, value) => {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
