@@ -12,6 +12,8 @@
   <a href="https://github.com/MehdiMamas/chrome-session-sync/actions/workflows/ci.yml"><img src="https://github.com/MehdiMamas/chrome-session-sync/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/MehdiMamas/chrome-session-sync" alt="License: GPL-3.0"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/MehdiMamas/chrome-session-sync"><img src="https://api.scorecard.dev/projects/github.com/MehdiMamas/chrome-session-sync/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://codecov.io/gh/MehdiMamas/chrome-session-sync"><img src="https://codecov.io/gh/MehdiMamas/chrome-session-sync/graph/badge.svg" alt="codecov"></a>
+  <a href="https://www.bestpractices.dev/projects/17257"><img src="https://www.bestpractices.dev/projects/17257/badge" alt="OpenSSF Best Practices"></a>
 </p>
 
 <p align="center">
