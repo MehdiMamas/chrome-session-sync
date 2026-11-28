@@ -41,7 +41,7 @@ const refreshBadge = async () => paintBadge((await get('status')).status?.state)
 async function grantedSites(records) {
   const origins = (await chrome.permissions.getAll()).origins ?? []
 
-  return activeSites(records).filter(s => origins.includes(`*://${s}/*`))
+  return activeSites(records).filter(s => origins.includes(`https://${s}/*`))
 }
 
 async function scanAll() {
@@ -123,7 +123,7 @@ const handlers = {
     const origins = (await chrome.permissions.getAll()).origins ?? []
 
     return { hubUrl: st.hubUrl ?? '', paired: Boolean(st.token), hasKey: Boolean(await loadKeys()), testMode: Boolean(st.testMode), status: st.status ?? null, lastSync: st.lastSync ?? null, sessionDays: SESSION_DAYS,
-      sites: activeSites(st.siteRecords ?? {}).map(site => ({ site, granted: origins.includes(`*://${site}/*`) })) }
+      sites: activeSites(st.siteRecords ?? {}).map(site => ({ site, granted: origins.includes(`https://${site}/*`) })) }
   },
   async 'set-test-mode'(m) { await set({ testMode: Boolean(m.on) }); return { ok: true } },
   async 'save-hub'(m) {

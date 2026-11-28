@@ -3,7 +3,7 @@ import { normalizeHubUrl, normalizeSite } from './core.mjs'
 const $ = id => document.getElementById(id)
 const send = m => chrome.runtime.sendMessage(m)
 const say = (text, bad = false) => { $('msg').textContent = text; $('msg').className = bad ? 'bad' : 'ok' }
-const originsOf = site => [`*://${site}/*`, `*://*.${site}/*`]
+const originsOf = site => [`https://${site}/*`, `https://*.${site}/*`, `http://${site}/*`, `http://*.${site}/*`]
 let testMode = false
 
 async function render() {
