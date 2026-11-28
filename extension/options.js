@@ -1,9 +1,9 @@
-import { normalizeHubUrl, normalizeSite } from './core.mjs'
+import { ALL_SITES, normalizeHubUrl, normalizeSite } from './core.mjs'
 
 const $ = id => document.getElementById(id)
 const send = m => chrome.runtime.sendMessage(m)
 const say = (text, bad = false) => { $('msg').textContent = text; $('msg').className = bad ? 'bad' : 'ok' }
-const originsOf = site => [`https://${site}/*`, `https://*.${site}/*`, `http://${site}/*`, `http://*.${site}/*`]
+const originsOf = site => site === ALL_SITES ? ['https://*/*', 'http://*/*'] : [`https://${site}/*`, `https://*.${site}/*`, `http://${site}/*`, `http://*.${site}/*`]
 let testMode = false
 
 async function render() {
@@ -17,7 +17,8 @@ async function render() {
   list.replaceChildren(...s.sites.map(x => {
     const li = document.createElement('li')
     const name = document.createElement('span')
-    name.textContent = x.granted ? x.site : `${x.site} (needs your click on this machine)`
+    const label = x.site === ALL_SITES ? 'All sites (not Google or Microsoft sign-in)' : x.site
+    name.textContent = x.granted ? label : `${label} (needs your click on this machine)`
     const b = document.createElement('button')
     b.textContent = x.granted ? 'Remove' : 'Allow'
     b.onclick = async () => {
@@ -64,15 +65,16 @@ $('saveKey').onclick = async () => {
   say('Key saved.')
   render()
 }
-$('addSite').onclick = async () => {
-  const site = normalizeSite($('site').value)
+const addSite = async site => {
   if (!site) return say('That is not a site name. Use something like github.com.', true)
   if (!(await chrome.permissions.request({ origins: originsOf(site) }))) return say('Permission was not given.', true)
   await send({ type: 'add-site', site })
-  $('site').value = ''
+  if (site !== ALL_SITES) $('site').value = ''
   say(`Added ${site}.`)
   render()
 }
+$('addSite').onclick = () => addSite(normalizeSite($('site').value))
+$('allSites').onclick = () => addSite(ALL_SITES)
 $('sync').onclick = async () => { say('Syncing...'); await send({ type: 'sync-now' }); say('Done.'); render() }
 $('reset').onclick = async () => {
   if (!confirm('Replace the copy on the hub with what this machine has?')) return
