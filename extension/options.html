@@ -33,11 +33,21 @@ li { display: flex; gap: 8px; align-items: center; justify-content: space-betwee
 <label for="hub">Hub address</label>
 <div class="row"><input id="hub" autocomplete="off" placeholder="hub.example.ts.net"><button id="saveHub" class="primary">Save</button></div>
 <label for="code">Pairing code</label>
-<div class="row"><input id="code" type="password" autocomplete="off" placeholder="from the hub machine: pair link or code"><button id="pair">Pair</button></div>
+<div class="row"><input id="code" type="password" autocomplete="off" placeholder="empty if the hub trusts your Tailscale login"><button id="pair">Pair</button></div>
 <p id="paired"></p>
 
 <h2>2. Key</h2>
-<p>One random key for all your machines. It is shown once when made: save it in your password manager, then paste it on each other machine. It is kept in this browser as a non-extractable key and never in Chrome sync.</p>
+<p>One random key for all your machines. A new machine can ask one that has the key and you approve it there, with nothing to type. The key is kept in this browser and never in Chrome sync.</p>
+<div id="askBox">
+<label for="devName">This machine's name</label>
+<div class="row"><input id="devName" autocomplete="off"><button id="askKey" class="primary">Ask a device that has the key</button></div>
+<p id="waiting"></p>
+</div>
+<div id="requestsBox">
+<p>Devices asking for the key:</p>
+<ul id="requests"></ul>
+</div>
+<p>Or make the first key here (shown once: save it in your password manager) or paste an existing one.</p>
 <div class="row"><button id="newKey">Make a new key</button></div>
 <p id="keyShown"></p>
 <label for="key">Paste an existing key</label>

@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Runs the session sync server. Node only, no dependencies.
 //   node server/standalone.mjs --pair [--dir D]                 print a one-time pairing code (valid 10 min) and exit
-//   node server/standalone.mjs [--dir D] [--host H] [--port P]  serve (defaults: dir ./data, host 127.0.0.1, port 8787; port 0 picks a free one)
-// State lives in D: devices.json (hashed tokens), pair.json and session-sync.json (the encrypted blob).
+//   node server/standalone.mjs [--dir D] [--host H] [--port P] [--trust-tailscale-login L]
+//                                                               serve (defaults: dir ./data, host 127.0.0.1, port 8787; port 0 picks a free one).
+//     With --trust-tailscale-login, a pairing request carrying `Tailscale-User-Login: L` needs no code. Only safe behind `tailscale serve`
+//     on loopback (it sets the header and strips forged ones), so the flag is refused for any other host.
+// State lives in D: devices.json (hashed tokens), pair.json, key-requests.json (public keys and wrapped keys) and session-sync.json (the encrypted blob).
 // Put it behind HTTPS (e.g. Tailscale Serve); the extension only talks plain http to loopback in its test mode.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -39,11 +42,11 @@ const readRaw = req => new Promise(done => {
   req.on('error', () => done(null))
 })
 
-export function start({ dir, host = '127.0.0.1', port = 8787, log = () => {} }) {
-  const handler = createSessionSyncHandler({ dir, log, now: Date.now, readJson, writeJson, tokenOk, readRaw })
+export function start({ dir, host = '127.0.0.1', port = 8787, log = () => {}, trustLogin = '' }) {
+  const handler = createSessionSyncHandler({ dir, log, now: Date.now, readJson, writeJson, tokenOk, readRaw, trustLogin })
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname
-    if (path !== '/api/hub/session-sync' && path !== '/api/hub/session-sync/pair') { res.writeHead(404); return res.end() }
+    if (path !== '/api/hub/session-sync' && !path.startsWith('/api/hub/session-sync/')) { res.writeHead(404); return res.end() }
     handler(req, res, path).catch(() => { res.writeHead(500); res.end() })
   })
 
@@ -57,7 +60,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (a.includes('--pair')) {
     console.log(issuePairCode({ dir, writeJson }))
   } else {
-    const server = await start({ dir, host: opt('--host', '127.0.0.1'), port: Number(opt('--port', 8787)), log: m => console.log(m) })
+    const host = opt('--host', '127.0.0.1')
+    const trustLogin = opt('--trust-tailscale-login', '')
+    if (a.includes('--trust-tailscale-login') && (!trustLogin || !['127.0.0.1', 'localhost', '::1'].includes(host))) {
+      console.error('--trust-tailscale-login needs a login and a loopback --host (run it behind tailscale serve).')
+      process.exit(2)
+    }
+    const server = await start({ dir, host, port: Number(opt('--port', 8787)), log: m => console.log(m), trustLogin })
     const { address, port } = server.address()
     console.log(`listening http://${address}:${port}`)
   }

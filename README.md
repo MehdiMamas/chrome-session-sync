@@ -124,6 +124,19 @@ Once a release has been published you do not need a clone for this step: downloa
 4. Add a site such as `github.com` and allow the permission. Each machine needs one click per site.
 5. Click Sync now. The status line should read `ok`.
 
+### Adding a machine with nothing to type
+
+Optional. Start the hub on loopback behind Tailscale Serve and tell it which Tailscale login to trust:
+
+```sh
+node server/standalone.mjs --dir ~/.local/share/chrome-session-sync --trust-tailscale-login you@example.com
+tailscale serve --bg --https=8445 http://127.0.0.1:8787
+```
+
+Serve adds a `Tailscale-User-Login` header to requests from your own user-owned devices and removes any copy a client sends. When it equals the login you gave, Pair works with an empty code box. The flag is refused unless the hub listens on loopback, because anyone who can reach the port directly could forge the header. Tagged devices get no header and still use a code. Without the flag nothing changes.
+
+A paired machine with no key clicks Ask a device that has the key. On a machine that has the key, the options page lists "New device: name wants the key" with Approve and Reject (buttons `approve-<id>` and `reject-<id>`). Approving wraps the key to the new machine's public key (ECDH P-256 and AES-GCM); the hub holds only public keys and ciphertext, in `key-requests.json`, and drops requests after 10 minutes. A machine can approve once it has a key made or pasted with this version; paste the key again on an older machine to enable it.
+
 ## Roadmap
 
 - Giver and receiver roles per device, so a machine can only send or only receive. ([#1](https://github.com/MehdiMamas/chrome-session-sync/issues/1))

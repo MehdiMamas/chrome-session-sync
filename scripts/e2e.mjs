@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // End-to-end check of the session sync extension: the standalone server on loopback, two headless Chrome for Testing profiles with the extension loaded.
+// Profile 2 joins with no pairing code and no pasted key: the server trusts a Tailscale login header that a small proxy adds (as `tailscale serve`
+// does), and profile 1 approves the key request by clicking the button on its options page.
 // A cookie set in profile 1 must appear in profile 2, and the server file must not hold its value. No windows, never branded Chrome.
 //   CHROME=/path/to/chrome [LD_LIBRARY_PATH=...] node scripts/e2e.mjs
 // The extension is loaded from a temp copy whose manifest also lists host_permissions for the loopback hub and localhost (a headless run
 // can not click the permission prompt); the server address is allowed as plain http only through the extension's test-mode flag.
 import { spawn, spawnSync } from 'node:child_process'
+import { createServer, request } from 'node:http'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,6 +21,7 @@ const EXT_ID = SESSION_SYNC_ORIGIN.replace('chrome-extension://', '')
 const root = mkdtempSync(join(tmpdir(), 'session-sync-e2e-'))
 const procs = []
 const VALUE = `E2E_VALUE_${Math.random().toString(36).slice(2, 12)}`
+const OWNER = 'owner@example.com'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 function cdp(wsUrl) {
@@ -74,7 +78,7 @@ try {
   const home = join(root, 'home')
   mkdirSync(home)
   const standalone = join(here, '..', 'server', 'standalone.mjs')
-  server = spawn(process.execPath, [standalone, '--dir', home, '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+  server = spawn(process.execPath, [standalone, '--dir', home, '--port', '0', '--trust-tailscale-login', OWNER], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
   procs.push(server)
   const hubUrl = await new Promise((ok, bad) => {
     let out = ''
@@ -86,17 +90,31 @@ try {
 
   const p1 = await launch(1, ext)
   const p2 = await launch(2, ext)
-  let key
-  for (const p of [p1, p2]) {
-    await p.send({ type: 'set-test-mode', on: true })
-    const saved = await p.send({ type: 'save-hub', hubUrl })
-    if (saved.error) throw new Error(saved.error)
-    const paired = await p.send({ type: 'pair', code: newCode() })
-    if (paired.error) throw new Error(paired.error)
-    const k = await p.send({ type: 'set-key', ...(key ? { key } : {}) })
-    if (k.error) throw new Error(k.error)
-    key ??= k.key
-  }
+  // Stands in for `tailscale serve`: sets the login header and drops any copy the client sent.
+  const proxy = createServer((req, res) => {
+    const up = request({ host: '127.0.0.1', port: Number(new URL(hubUrl).port), path: req.url, method: req.method, headers: { ...req.headers, 'tailscale-user-login': OWNER } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+    req.pipe(up)
+  })
+  const proxyUrl = await new Promise(ok => proxy.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${proxy.address().port}`)))
+  const step = async (p, m) => { const r = await p.send(m); if (r?.error) throw new Error(`${m.type}: ${r.error}`); return r }
+  const until = async (what, fn) => { for (let i = 0; i < 100; i++) { if (await fn()) return; await sleep(300) } throw new Error(`timed out waiting for ${what}`) }
+
+  // Profile 1: today's way (a code, a new key). Profile 2: empty code through the proxy, then asks for the key.
+  await step(p1, { type: 'set-test-mode', on: true })
+  await step(p1, { type: 'save-hub', hubUrl })
+  await step(p1, { type: 'pair', code: newCode() })
+  await step(p1, { type: 'set-key' })
+  await step(p2, { type: 'set-test-mode', on: true })
+  await step(p2, { type: 'save-hub', hubUrl: proxyUrl })
+  await step(p2, { type: 'pair', code: '' })
+  if ((await p2.send({ type: 'get-state' })).hasKey) throw new Error('profile 2 has a key before approval')
+  await step(p2, { type: 'request-key', name: 'e2e-node' })
+  const btn = `document.querySelector('[id^="approve-"]')`
+  await until('the Approve button on profile 1', () => p1.run(`Boolean(${btn})`))
+  console.log('profile 1 sees:', await p1.run('document.getElementById("requests").innerText'))
+  await p1.run(`${btn}.click()`)
+  await until('profile 2 to get the key', async () => (await p2.send({ type: 'get-state' })).hasKey)
+  console.log('profile 2 got the key by approval')
 
   // Cookies in profile 1: one plain, one Secure + HttpOnly (the real shape of a sign-in).
   const url = 'http://localhost/'
