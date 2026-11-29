@@ -1,16 +1,20 @@
 import { ALL_SITES, normalizeHubUrl, normalizeSite } from './core.mjs'
 
 const $ = id => document.getElementById(id)
-const send = m => chrome.runtime.sendMessage(m)
+// A service worker from before an update has no handler for a new message and replies undefined; turn that into a readable error.
+const STALE = 'The extension was updated: reload it at chrome://extensions'
+const send = async m => (await chrome.runtime.sendMessage(m)) ?? { error: STALE }
 const say = (text, bad = false) => { $('msg').textContent = text; $('msg').className = bad ? 'bad' : 'ok' }
 const originsOf = site => site === ALL_SITES ? ['https://*/*', 'http://*/*'] : [`https://${site}/*`, `https://*.${site}/*`, `http://${site}/*`, `http://*.${site}/*`]
 let testMode = false
 
 async function render() {
   const s = await send({ type: 'get-state' })
+  if (s.error) return say(s.error, true)
   testMode = s.testMode
   if (document.activeElement !== $('hub')) $('hub').value = s.hubUrl
   $('paired').textContent = s.paired ? 'Paired with the hub.' : 'Not paired yet.'
+  $('role').textContent = s.role === 'receiver' ? 'Role: receiver (gets sign-ins, never sends)' : 'Role: giver (sends and gets sign-ins)'
   $('hasKey').textContent = s.hasKey ? 'A key is set on this machine.' : 'No key on this machine yet.'
   $('askBox').hidden = s.hasKey || !s.paired
   $('askKey').disabled = s.keyWait
@@ -51,7 +55,7 @@ $('saveHub').onclick = async () => {
   render()
 }
 $('pair').onclick = async () => {
-  const r = await send({ type: 'pair', code: $('code').value })
+  const r = await send({ type: 'pair', code: $('code').value, name: $('devName').value })
   if (r.error) return say(r.error, true)
   $('code').value = ''
   say('Paired.')
@@ -81,6 +85,7 @@ const showRequests = list => {
 // While open: a waiting machine checks for its key, a machine with the key lists the requests.
 async function poll() {
   const s = await send({ type: 'get-state' })
+  if (s.error) return
   if (s.keyWait) {
     const r = await send({ type: 'check-key' })
     if (r.error) say(r.error, true)
@@ -114,7 +119,8 @@ $('allSites').onclick = () => addSite(ALL_SITES)
 $('sync').onclick = async () => { say('Syncing...'); await send({ type: 'sync-now' }); say('Done.'); render() }
 $('reset').onclick = async () => {
   if (!confirm('Replace the copy on the hub with what this machine has?')) return
-  await send({ type: 'reset' })
+  const r = await send({ type: 'reset' })
+  if (r.error) return say(r.error, true)
   render()
 }
 poll()

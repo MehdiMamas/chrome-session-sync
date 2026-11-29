@@ -15,22 +15,27 @@ const KEYREQ = /\/key-requests(?:\/([0-9a-f]{16}))?$/
 
 const sha = s => createHash('sha256').update(s).digest('hex')
 
+export const ROLES = ['giver', 'receiver']
+// An entry with no role (made before roles existed) is a giver.
+export const roleOf = d => d.role ?? 'giver'
+
 // Writes <dir>/pair.json with a one-time code (valid PAIR_MS) and returns the code.
-export function issuePairCode({ dir, now = Date.now(), writeJson }) {
+export function issuePairCode({ dir, now = Date.now(), writeJson, role = 'giver', name = '' }) {
   const code = randomBytes(16).toString('hex')
-  writeJson(`${dir}/pair.json`, { code, exp: now + PAIR_MS })
+  writeJson(`${dir}/pair.json`, { code, exp: now + PAIR_MS, role, name })
 
   return code
 }
 
 // Returns async (req, res, path) for the routes ending in /pair or anything else under the session-sync path.
 // now is a function; readRaw(req) resolves a Buffer, or null when the body is over the cap.
-export function createSessionSyncHandler({ dir, log, now, readJson, writeJson, tokenOk, readRaw, origin = SESSION_SYNC_ORIGIN, trustLogin = '' }) {
+export function createSessionSyncHandler({ dir, log, now, readJson, writeJson, tokenOk, readRaw, origin = SESSION_SYNC_ORIGIN, trustLogin = '', defaultRole = 'giver' }) {
   const syncFile = join(dir, 'session-sync.json')
-  const syncToken = req => {
+  // The paired device this bearer token belongs to, or undefined.
+  const syncDevice = req => {
     const t = /^Bearer ([0-9a-f]{64})$/.exec(String(req.headers.authorization ?? ''))?.[1]
 
-    return Boolean(t) && readJson(`${dir}/devices.json`, []).some(d => typeof d.ext === 'string' && tokenOk(sha(t), d.ext))
+    return t ? readJson(`${dir}/devices.json`, []).find(d => typeof d.ext === 'string' && tokenOk(sha(t), d.ext)) : undefined
   }
   const syncDone = (res, code, method, bytes, headers = {}, body = '') => {
     log(`session-sync ${method} ${code} ${bytes} bytes`)
@@ -46,7 +51,7 @@ export function createSessionSyncHandler({ dir, log, now, readJson, writeJson, t
 
   // Key handover: public keys and ciphertext only, so the hub never sees the shared key.
   const reqFile = `${dir}/key-requests.json`
-  const keyRequests = async (req, res, id) => {
+  const keyRequests = async (req, res, id, role) => {
     const m = req.method
     const got = req.headers.origin
     if (m === 'GET' ? got !== undefined && got !== origin : got !== origin) return syncDone(res, 403, m, 0)
@@ -62,6 +67,7 @@ export function createSessionSyncHandler({ dir, log, now, readJson, writeJson, t
       return syncDone(res, 204, m, 0)
     }
     if (m !== 'POST' && m !== 'PUT') return syncDone(res, 405, m, 0)
+    if (m === 'PUT' && role === 'receiver') return syncDone(res, 403, m, 0) // only givers approve
     const raw = await readRaw(req)
     if (!raw || raw.length > 2048) return syncDone(res, 413, m, 0)
     let body = {}
@@ -94,20 +100,30 @@ export function createSessionSyncHandler({ dir, log, now, readJson, writeJson, t
       // tailscale serve sets this header for the owner's own devices and strips forged copies; only trust it behind serve.
       const trusted = Boolean(trustLogin) && req.headers['tailscale-user-login'] === trustLogin
       let code = ''
-      try { code = String(JSON.parse(raw?.toString('utf8') ?? '{}').code ?? '') } catch { /* bad body */ }
+      let asked = ''
+      try { const b = JSON.parse(raw?.toString('utf8') ?? '{}'); code = String(b.code ?? ''); asked = String(b.name ?? '') } catch { /* bad body */ }
       const pairing = readJson(`${dir}/pair.json`, null)
       if (!trusted) {
         if (!pairing || pairing.exp < now() || !tokenOk(code, pairing.code)) return syncDone(res, 403, m, raw?.length ?? 0)
         rmSync(`${dir}/pair.json`, { force: true })
       }
       const token = randomBytes(32).toString('hex')
-      writeJson(`${dir}/devices.json`, [...readJson(`${dir}/devices.json`, []), { ext: sha(token), at: now() }])
+      const devices = readJson(`${dir}/devices.json`, [])
+      const role = trusted ? defaultRole : ROLES.includes(pairing.role) ? pairing.role : 'giver'
+      // a name is unique so --set-role and --revoke can find it
+      const given = String((!trusted && pairing.name) || asked || 'device').trim().slice(0, 64) || 'device'
+      let name = given
+      for (let i = 2; devices.some((d, n) => (d.name ?? `device-${n + 1}`) === name); i++) name = `${given}-${i}`
+      writeJson(`${dir}/devices.json`, [...devices, { ext: sha(token), at: now(), role, name }])
 
-      return syncDone(res, 200, m, 64, { 'Content-Type': 'application/json' }, JSON.stringify({ token }))
+      return syncDone(res, 200, m, 64, { 'Content-Type': 'application/json' }, JSON.stringify({ token, role }))
     }
-    if (!syncToken(req)) return syncDone(res, 401, m, 0)
+    const device = syncDevice(req)
+    if (!device) return syncDone(res, 401, m, 0)
+    const role = roleOf(device)
+    res.setHeader('X-Role', role)
     const kr = KEYREQ.exec(path)
-    if (kr) return keyRequests(req, res, kr[1])
+    if (kr) return keyRequests(req, res, kr[1], role)
     if (m === 'GET' ? got !== undefined && got !== origin : (m === 'PUT' || m === 'DELETE') && got !== origin) return syncDone(res, 403, m, 0)
     if (m !== 'GET' && m !== 'PUT' && m !== 'DELETE') return syncDone(res, 405, m, 0)
     if (m === 'GET') {
@@ -119,6 +135,7 @@ export function createSessionSyncHandler({ dir, log, now, readJson, writeJson, t
 
       return syncDone(res, 200, m, body.length, { ETag: etag, 'Content-Type': 'application/octet-stream' }, body)
     }
+    if (role === 'receiver') return syncDone(res, 403, m, 0) // a receiver never writes
     // From here no await between the compare and the write, so two PUTs cannot both win.
     if (m === 'DELETE') {
       const cur = readJson(syncFile, { rev: 0 })
