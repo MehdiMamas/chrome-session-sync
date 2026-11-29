@@ -2,15 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { makeRequestKeys, unwrapSecret, wrapSecret, deriveKeys, encryptBlob, generateKeyString, parseKeyString } from '../extension/core.mjs'
 import { SESSION_SYNC_ORIGIN, issuePairCode } from '../server/sync-server.mjs'
 import { start, writeJson } from '../server/standalone.mjs'
 
 // A standalone server on a free loopback port; home is its state dir.
-async function boot({ log = () => {}, trustLogin = '' } = {}) {
+async function boot({ log = () => {}, trustLogin = '', defaultRole } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'css-'))
-  const s = await start({ dir: home, port: 0, log, trustLogin })
+  const s = await start({ dir: home, port: 0, log, trustLogin, defaultRole })
   const close = s.close.bind(s)
   s.close = () => { close(); rmSync(home, { recursive: true, force: true }) }
 
@@ -161,5 +163,73 @@ test('key requests: need a token and the Origin; ask, approve, read back, delete
     const file = join(t.home, 'key-requests.json')
     writeFileSync(file, JSON.stringify(JSON.parse(readFileSync(file, 'utf8')).map(r => ({ ...r, at: Date.now() - 11 * 60 * 1000 }))))
     assert.deepEqual(await (await fetch(url, { headers: A })).json(), [], 'expired after ten minutes')
+  } finally { t.s.close() }
+})
+
+// Hub CLI against a state dir: returns { status, out }.
+const cli = (home, ...args) => {
+  const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'standalone.mjs'), '--dir', home, ...args], { encoding: 'utf8', windowsHide: true })
+
+  return { status: r.status, out: r.stdout + r.stderr }
+}
+
+test('roles: a receiver is refused writes (403) but reads, asks for the key and cannot approve; no role is a giver', async () => {
+  const t = await boot()
+  const url = `${t.hub}/api/hub/session-sync`
+  const O = { Origin: SESSION_SYNC_ORIGIN }
+  const pair = async (code, name) => (await (await fetch(`${url}/pair`, { method: 'POST', headers: O, body: JSON.stringify({ code, name }) })).json())
+  try {
+    const giver = await pair(pairCode(t), 'laptop')
+    assert.equal(giver.role, 'giver')
+    const rcode = cli(t.home, '--pair', '--role', 'receiver', '--name', 'kiosk').out.trim()
+    const recv = await pair(rcode, 'ignored')
+    assert.equal(recv.role, 'receiver')
+    const G = { Authorization: `Bearer ${giver.token}`, ...O }
+    const R = { Authorization: `Bearer ${recv.token}`, ...O }
+    assert.equal((await fetch(url, { method: 'PUT', headers: G, body: 'blob' })).status, 200)
+    assert.equal((await fetch(url, { method: 'PUT', headers: { ...R, 'If-Match': '*' }, body: 'x' })).status, 403)
+    assert.equal((await fetch(url, { method: 'DELETE', headers: R })).status, 403)
+    const got = await fetch(url, { headers: R })
+    assert.equal(got.status, 200)
+    assert.equal(got.headers.get('x-role'), 'receiver')
+    assert.equal(await got.text(), 'blob', 'the receiver reads what the giver sent')
+
+    // key handoff: a receiver asks, a giver approves, a receiver cannot approve
+    const { pub } = await makeRequestKeys()
+    const ask = await fetch(`${url}/key-requests`, { method: 'POST', headers: R, body: JSON.stringify({ name: 'kiosk', pub }) })
+    assert.equal(ask.status, 200)
+    const { id } = await ask.json()
+    const wrapped = await wrapSecret(crypto.getRandomValues(new Uint8Array(32)), pub)
+    assert.equal((await fetch(`${url}/key-requests/${id}`, { method: 'PUT', headers: R, body: JSON.stringify({ wrapped }) })).status, 403)
+    assert.equal((await fetch(`${url}/key-requests/${id}`, { method: 'PUT', headers: G, body: JSON.stringify({ wrapped }) })).status, 200)
+
+    // back-compat: an entry written before roles has no role and no name
+    const f = join(t.home, 'devices.json')
+    const list = JSON.parse(readFileSync(f, 'utf8'))
+    writeFileSync(f, JSON.stringify(list.map(({ role, name, ...d }) => (role === 'receiver' ? { ...d, role, name } : d))))
+    assert.equal((await fetch(url, { method: 'PUT', headers: { ...G, 'If-Match': '*' }, body: 'again' })).status, 200, 'no role is a giver')
+  } finally { t.s.close() }
+})
+
+test('roles: a Tailscale-login device gets --default-role; the hub CLI lists, sets and revokes without showing secrets', async () => {
+  const t = await boot({ trustLogin: 'owner@example.com', defaultRole: 'receiver' })
+  const url = `${t.hub}/api/hub/session-sync`
+  try {
+    const r = await (await fetch(`${url}/pair`, { method: 'POST', headers: { Origin: SESSION_SYNC_ORIGIN, 'Tailscale-User-Login': 'owner@example.com' }, body: JSON.stringify({ name: 'vm' }) })).json()
+    assert.equal(r.role, 'receiver')
+    writeFileSync(join(t.home, 'devices.json'), JSON.stringify([{ ext: 'a'.repeat(64), at: 1 }, ...JSON.parse(readFileSync(join(t.home, 'devices.json'), 'utf8'))]))
+    const list = cli(t.home, '--devices')
+    assert.equal(list.status, 0)
+    const rows = list.out.trim().split('\n').map(l => l.split('\t'))
+    assert.deepEqual(rows.map(c => c.slice(0, 2)), [['device-1', 'giver'], ['vm', 'receiver']])
+    assert.ok(!list.out.includes('aaaa') && !list.out.includes(r.token))
+    assert.equal(cli(t.home, '--set-role', 'vm', 'giver').status, 0)
+    assert.equal((await fetch(url, { method: 'PUT', headers: { Authorization: `Bearer ${r.token}`, Origin: SESSION_SYNC_ORIGIN }, body: 'x' })).status, 200, 'now a giver')
+    assert.notEqual(cli(t.home, '--set-role', 'vm', 'boss').status, 0)
+    assert.notEqual(cli(t.home, '--set-role', 'nobody', 'giver').status, 0)
+    assert.equal(cli(t.home, '--revoke', 'vm').status, 0)
+    assert.equal((await fetch(url, { headers: { Authorization: `Bearer ${r.token}` } })).status, 401, 'revoked')
+    assert.equal(cli(t.home, '--devices').out.trim().split('\t')[0], 'device-1')
+    assert.notEqual(cli(t.home, '--pair', '--role', 'boss').status, 0)
   } finally { t.s.close() }
 })

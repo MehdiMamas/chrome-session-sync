@@ -137,6 +137,20 @@ Serve adds a `Tailscale-User-Login` header to requests from your own user-owned 
 
 A paired machine with no key clicks Ask a device that has the key. On a machine that has the key, the options page lists "New device: name wants the key" with Approve and Reject (buttons `approve-<id>` and `reject-<id>`). Approving wraps the key to the new machine's public key (ECDH P-256 and AES-GCM); the hub holds only public keys and ciphertext, in `key-requests.json`, and drops requests after 10 minutes. A machine can approve once it has a key made or pasted with this version; paste the key again on an older machine to enable it.
 
+### Giver and receiver roles
+
+A giver sends and receives sign-ins (the default). A receiver only applies what others sent: the hub answers `403` to its writes, and its own cookie changes stay on that machine. A receiver can still ask for the key but cannot approve other devices. This guards against accidents and a misconfigured extension; it does not stop a compromised receiver that also holds the key and can reach the hub's disk.
+
+```sh
+node server/standalone.mjs --dir D --pair --role receiver --name kitchen-pc   # code pairing as a receiver
+node server/standalone.mjs --dir D --default-role receiver ...                # devices paired by Tailscale login (default giver)
+node server/standalone.mjs --dir D --devices                                  # name, role, pair time (never tokens or hashes)
+node server/standalone.mjs --dir D --set-role kitchen-pc receiver             # or giver
+node server/standalone.mjs --dir D --revoke kitchen-pc                        # remove a device
+```
+
+A device paired before roles existed is a giver, named `device-1`, `device-2`... in pairing order. The extension learns its role from the hub and shows it on the options page. After updating the extension code, reload it at chrome://extensions, or its old background worker will not know the new messages.
+
 ## Roadmap
 
 - Giver and receiver roles per device, so a machine can only send or only receive. ([#1](https://github.com/MehdiMamas/chrome-session-sync/issues/1))
