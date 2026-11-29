@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ALL_SITES, allowedFor, grantOrigin, isGranted, badgeText, cookieKey, changeKind, decryptBlob, deriveKeys, encryptBlob, generateKeyString, isEcho, cookieHash, mergeEntries, normalizeHubUrl, normalizeSite, parseKeyString, planSync, toSetDetails, toStored, SESSION_DAYS } from '../extension/core.mjs'
+import { makeRequestKeys, unwrapSecret, wrapSecret, secretToKey, keyToSecret, ALL_SITES, allowedFor, grantOrigin, isGranted, badgeText, cookieKey, changeKind, decryptBlob, deriveKeys, encryptBlob, generateKeyString, isEcho, cookieHash, mergeEntries, normalizeHubUrl, normalizeSite, parseKeyString, planSync, toSetDetails, toStored, SESSION_DAYS } from '../extension/core.mjs'
 
 const mk = async () => deriveKeys(parseKeyString(generateKeyString()))
 const ck = (name, value, domain = 'github.com', extra = {}) => ({ name, value, domain, path: '/', secure: true, httpOnly: true, sameSite: 'lax', hostOnly: true, session: false, expirationDate: 2000000000, ...extra })
@@ -177,4 +177,17 @@ test('All sites covers every domain except device-bound sign-ins, which can stil
   const plain = (await decryptBlob(keys, r.push)).plain
   assert.ok(plain.entries[cookieKey(ck('a', 'v', 'claude.ai'))])
   assert.ok(!plain.entries[cookieKey(ck('g', 'v', '.google.com'))])
+})
+
+test('key handover: a secret wrapped to a public key unwraps only with its private key', async () => {
+  const raw = crypto.getRandomValues(new Uint8Array(32))
+  const a = await makeRequestKeys()
+  const b = await makeRequestKeys()
+  const wrapped = await wrapSecret(raw, a.pub)
+  assert.deepEqual(await unwrapSecret(a.privateKey, wrapped), raw)
+  assert.notEqual(await wrapSecret(raw, a.pub), wrapped, 'a fresh ephemeral key and iv each time')
+  await assert.rejects(unwrapSecret(b.privateKey, wrapped))
+  const tampered = wrapped.slice(0, -2) + (wrapped.endsWith('AA') ? 'BB' : 'AA')
+  await assert.rejects(unwrapSecret(a.privateKey, tampered))
+  assert.deepEqual(await keyToSecret(await secretToKey(raw)), raw)
 })

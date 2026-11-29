@@ -12,6 +12,11 @@ async function render() {
   if (document.activeElement !== $('hub')) $('hub').value = s.hubUrl
   $('paired').textContent = s.paired ? 'Paired with the hub.' : 'Not paired yet.'
   $('hasKey').textContent = s.hasKey ? 'A key is set on this machine.' : 'No key on this machine yet.'
+  $('askBox').hidden = s.hasKey || !s.paired
+  $('askKey').disabled = s.keyWait
+  $('waiting').textContent = s.keyWait ? 'Waiting for a device that has the key to approve this one...' : ''
+  $('requestsBox').hidden = !s.canApprove
+  if (!$('devName').value) $('devName').value = `Chrome on ${navigator.userAgentData?.platform || navigator.platform}`
   $('days').textContent = s.sessionDays
   const list = $('sites')
   list.replaceChildren(...s.sites.map(x => {
@@ -52,6 +57,37 @@ $('pair').onclick = async () => {
   say('Paired.')
   render()
 }
+$('askKey').onclick = async () => {
+  const r = await send({ type: 'request-key', name: $('devName').value })
+  if (r.error) return say(r.error, true)
+  say('Asked. Approve this machine on a device that has the key.')
+  render()
+}
+const showRequests = list => {
+  $('requests').replaceChildren(...list.map(q => {
+    const li = document.createElement('li')
+    const name = document.createElement('span')
+    name.textContent = `New device: ${q.name} wants the key`
+    const act = (id, label, type) => Object.assign(document.createElement('button'), { id: `${id}-${q.id}`, textContent: label, onclick: async () => {
+      const r = await send({ type, id: q.id })
+      say(r.error ?? (type === 'approve-key' ? 'Approved.' : 'Rejected.'), Boolean(r.error))
+      poll()
+    } })
+    li.append(name, act('approve', 'Approve', 'approve-key'), act('reject', 'Reject', 'reject-key'))
+
+    return li
+  }))
+}
+// While open: a waiting machine checks for its key, a machine with the key lists the requests.
+async function poll() {
+  const s = await send({ type: 'get-state' })
+  if (s.keyWait) {
+    const r = await send({ type: 'check-key' })
+    if (r.error) say(r.error, true)
+    if (r.error || r.done) render()
+  } else if (s.canApprove) showRequests((await send({ type: 'key-requests' })).requests ?? [])
+}
+setInterval(poll, 3000)
 $('newKey').onclick = async () => {
   const r = await send({ type: 'set-key' })
   if (r.error) return say(r.error, true)
@@ -81,5 +117,6 @@ $('reset').onclick = async () => {
   await send({ type: 'reset' })
   render()
 }
+poll()
 $('version').textContent = `Chrome Session Sync ${chrome.runtime.getManifest().version}`
 render()

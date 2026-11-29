@@ -30,6 +30,39 @@ export function parseKeyString(s) {
   } catch { return null }
 }
 
+// Key handover by device approval. The new device makes an ECDH P-256 pair and posts its public key; a device that has the key wraps the
+// 32 secret bytes to it: [65 byte ephemeral public key][12 byte iv][AES-GCM ciphertext], base64url. The hub only ever sees public keys and this.
+const ECDH = { name: 'ECDH', namedCurve: 'P-256' }
+const wrapKeyFor = async (priv, otherPub) => crypto.subtle.deriveKey({ name: 'ECDH', public: await crypto.subtle.importKey('raw', otherPub, ECDH, false, []) }, priv, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+const rawPub = async k => new Uint8Array(await crypto.subtle.exportKey('raw', k))
+
+// {pub: base64url public key to post, privateKey: non-extractable CryptoKey to keep in IndexedDB}.
+export async function makeRequestKeys() {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(ECDH, false, ['deriveKey'])
+
+  return { pub: b64uEncode(await rawPub(publicKey)), privateKey }
+}
+
+export async function wrapSecret(raw, requesterPub) {
+  const eph = await crypto.subtle.generateKey(ECDH, false, ['deriveKey'])
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await wrapKeyFor(eph.privateKey, b64uDecode(requesterPub)), raw))
+
+  return b64uEncode(Uint8Array.from([...await rawPub(eph.publicKey), ...iv, ...ct]))
+}
+
+// The 32 secret bytes; throws when the wrapped copy was not made for this private key; null when it is not a key.
+export async function unwrapSecret(privateKey, wrapped) {
+  const b = b64uDecode(wrapped)
+  const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(65, 77) }, await wrapKeyFor(privateKey, b.slice(0, 65)), b.slice(77)))
+
+  return raw.length === 32 ? raw : null
+}
+
+// The 32 secret bytes kept as an extractable CryptoKey (in IndexedDB only), so a device that has the key can hand it to a new one.
+export const secretToKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt'])
+export const keyToSecret = async k => new Uint8Array(await crypto.subtle.exportKey('raw', k))
+
 // Two non-extractable keys from the 32 secret bytes.
 export async function deriveKeys(raw) {
   const base = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey'])

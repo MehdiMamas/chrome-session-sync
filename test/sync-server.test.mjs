@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deriveKeys, encryptBlob, generateKeyString, parseKeyString } from '../extension/core.mjs'
+import { makeRequestKeys, unwrapSecret, wrapSecret, deriveKeys, encryptBlob, generateKeyString, parseKeyString } from '../extension/core.mjs'
 import { SESSION_SYNC_ORIGIN, issuePairCode } from '../server/sync-server.mjs'
 import { start, writeJson } from '../server/standalone.mjs'
 
 // A standalone server on a free loopback port; home is its state dir.
-async function boot({ log = () => {} } = {}) {
+async function boot({ log = () => {}, trustLogin = '' } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'css-'))
-  const s = await start({ dir: home, port: 0, log })
+  const s = await start({ dir: home, port: 0, log, trustLogin })
   const close = s.close.bind(s)
   s.close = () => { close(); rmSync(home, { recursive: true, force: true }) }
 
@@ -104,3 +104,62 @@ test('session sync route: a body over 16 MB is 413', async () => {
 })
 
 
+
+test('Tailscale login header: a match pairs with no code; mismatch, missing and flag off need the code', async () => {
+  const logs = []
+  const t = await boot({ trustLogin: 'owner@example.com', log: m => logs.push(m) })
+  const off = await boot()
+  const pair = (hub, headers, code = '') => fetch(`${hub}/api/hub/session-sync/pair`, { method: 'POST', headers: { Origin: SESSION_SYNC_ORIGIN, ...headers }, body: JSON.stringify({ code }) })
+  const H = login => ({ 'Tailscale-User-Login': login })
+  try {
+    const ok = await pair(t.hub, H('owner@example.com'))
+    assert.equal(ok.status, 200)
+    const { token } = await ok.json()
+    assert.equal((await fetch(`${t.hub}/api/hub/session-sync`, { headers: { Authorization: `Bearer ${token}` } })).status, 404, 'the token works')
+    assert.equal((await pair(t.hub, H('other@example.com'))).status, 403)
+    assert.equal((await pair(t.hub, H('owner@example.com.evil'))).status, 403)
+    assert.equal((await pair(t.hub, {})).status, 403)
+    assert.equal((await fetch(`${t.hub}/api/hub/session-sync/pair`, { method: 'POST', headers: H('owner@example.com'), body: '{}' })).status, 403, 'the Origin check stays')
+    assert.equal((await pair(off.hub, H('owner@example.com'))).status, 403, 'flag off: the header means nothing')
+    assert.equal((await pair(t.hub, {}, pairCode(t))).status, 200, 'a code still works with the flag on')
+    const all = logs.join(' ')
+    assert.ok(!all.includes('owner@example.com') && !all.includes(token))
+  } finally { t.s.close(); off.s.close() }
+})
+
+test('key requests: need a token and the Origin; ask, approve, read back, delete, expire', async () => {
+  const t = await boot()
+  const url = `${t.hub}/api/hub/session-sync/key-requests`
+  const O = { Origin: SESSION_SYNC_ORIGIN }
+  try {
+    for (const method of ['GET', 'POST', 'PUT', 'DELETE']) assert.equal((await fetch(method === 'PUT' || method === 'DELETE' ? `${url}/0123456789abcdef` : url, { method, headers: O, body: method === 'GET' ? undefined : '{}' })).status, 401, method)
+    const { token } = await (await fetch(`${t.hub}/api/hub/session-sync/pair`, { method: 'POST', headers: O, body: JSON.stringify({ code: pairCode(t) }) })).json()
+    const A = { Authorization: `Bearer ${token}` }
+    const { pub, privateKey } = await makeRequestKeys()
+    const post = body => fetch(url, { method: 'POST', headers: { ...A, ...O }, body: JSON.stringify(body) })
+    assert.equal((await fetch(url, { method: 'POST', headers: A, body: '{}' })).status, 403, 'POST needs the Origin')
+    assert.equal((await post({ name: '', pub })).status, 400)
+    assert.equal((await post({ name: 'x', pub: 'short' })).status, 400)
+    const { id } = await (await post({ name: 'node-1', pub })).json()
+    const list = await (await fetch(url, { headers: A })).json()
+    assert.deepEqual(list.map(r => [r.id, r.name, r.pub, r.wrapped]), [[id, 'node-1', pub, null]])
+
+    const secret = crypto.getRandomValues(new Uint8Array(32))
+    const wrapped = await wrapSecret(secret, pub)
+    const put = body => fetch(`${url}/${id}`, { method: 'PUT', headers: { ...A, ...O }, body: JSON.stringify(body) })
+    assert.equal((await put({ wrapped: 'not base64!' })).status, 400)
+    assert.equal((await put({ wrapped })).status, 200)
+    assert.equal((await put({ wrapped })).status, 404, 'answered once only')
+    const [back] = await (await fetch(url, { headers: A })).json()
+    assert.deepEqual(await unwrapSecret(privateKey, back.wrapped), secret)
+    assert.ok(!readFileSync(join(t.home, 'key-requests.json'), 'utf8').includes(Buffer.from(secret).toString('base64')), 'no plain key on the hub')
+    if (process.platform !== 'win32') assert.equal(statSync(join(t.home, 'key-requests.json')).mode & 0o777, 0o600)
+
+    assert.equal((await fetch(`${url}/${id}`, { method: 'DELETE', headers: { ...A, ...O } })).status, 204)
+    assert.deepEqual(await (await fetch(url, { headers: A })).json(), [])
+    await post({ name: 'old', pub })
+    const file = join(t.home, 'key-requests.json')
+    writeFileSync(file, JSON.stringify(JSON.parse(readFileSync(file, 'utf8')).map(r => ({ ...r, at: Date.now() - 11 * 60 * 1000 }))))
+    assert.deepEqual(await (await fetch(url, { headers: A })).json(), [], 'expired after ten minutes')
+  } finally { t.s.close() }
+})
